@@ -84,7 +84,7 @@ RUN set -eu; \
     if [ -f "$APP_DIR/nginx.conf" ]; then cp "$APP_DIR/nginx.conf" /out/default.conf; \
     else cp /spa-nginx.conf /out/default.conf; fi
 
-FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime
+FROM nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7 AS runtime
 COPY --from=build /out/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /out/html /usr/share/nginx/html
 EXPOSE 80
