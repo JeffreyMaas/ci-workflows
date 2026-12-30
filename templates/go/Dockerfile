@@ -37,6 +37,10 @@ USER 65532:65532
 ENTRYPOINT ["/app"]
 
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime-alpine
+# Alpine's fixed packages, not only those in the (older) base image. OS_PACKAGES_REFRESH changes
+# on every docker-image.yml run, so the build cache never keeps an old upgrade.
+ARG OS_PACKAGES_REFRESH=""
+RUN apk upgrade --no-cache
 ARG APK_PACKAGES=""
 RUN if [ -n "$APK_PACKAGES" ]; then apk add --no-cache $APK_PACKAGES; fi
 COPY --from=build /out/app /app

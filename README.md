@@ -144,7 +144,9 @@ called, and blocks on them.
   were force-pushed to malicious commits for about 12 hours; SHA-pinned users were not affected.
 - Tools downloaded at run time are pinned too (Grype `v0.124.0`, govulncheck `v1.11.0`,
   actionlint `v1.7.12`; Go modules are checked against the Go checksum database).
-- Template base images are pinned by tag and digest (`lint.yml` enforces it).
+- Template base images are pinned by tag and digest (`lint.yml` enforces it). Alpine-based
+  runtimes also run `apk upgrade` on every build, so OS fixes don't wait for a new base image
+  (docker-image.yml passes `OS_PACKAGES_REFRESH` to keep the build cache from reusing an old one).
 - Dependabot proposes updates to actions and template base images only once a release is
   7 days old (`cooldown`).
 

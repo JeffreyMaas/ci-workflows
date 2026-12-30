@@ -253,7 +253,10 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ steps.plan.outputs.dockerfile }}
           platforms: ${{ steps.plan.outputs.platforms }}
-          build-args: ${{ inputs.build-args }}
+          # OS_PACKAGES_REFRESH: the templates' `apk upgrade` runs on every build (see templates/).
+          build-args: |
+            ${{ inputs.build-args }}
+            OS_PACKAGES_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
           target: ${{ inputs.target }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ steps.plan.outputs.image }},push-by-digest=true,name-canonical=true,push=true
@@ -268,7 +271,9 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ steps.plan.outputs.dockerfile }}
           platforms: ${{ steps.plan.outputs.first-platform }}
-          build-args: ${{ inputs.build-args }}
+          build-args: |
+            ${{ inputs.build-args }}
+            OS_PACKAGES_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
           target: ${{ inputs.target }}
           labels: ${{ steps.meta.outputs.labels }}
           load: true

@@ -85,6 +85,10 @@ RUN set -eu; \
     else cp /spa-nginx.conf /out/default.conf; fi
 
 FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime
+# Alpine's fixed packages, not only those in the (older) base image. OS_PACKAGES_REFRESH changes
+# on every docker-image.yml run, so the build cache never keeps an old upgrade.
+ARG OS_PACKAGES_REFRESH=""
+RUN apk upgrade --no-cache
 COPY --from=build /out/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /out/html /usr/share/nginx/html
 EXPOSE 80

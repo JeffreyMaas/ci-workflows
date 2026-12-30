@@ -72,6 +72,10 @@ RUN set -eu; \
     fi
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
+# Alpine's fixed packages, not only those in the (older) base image. OS_PACKAGES_REFRESH changes
+# on every docker-image.yml run, so the build cache never keeps an old upgrade.
+ARG OS_PACKAGES_REFRESH=""
+RUN apk upgrade --no-cache
 ARG APK_PACKAGES=""
 RUN if [ -n "$APK_PACKAGES" ]; then apk add --no-cache $APK_PACKAGES; fi
 ARG APP_DIR=.
