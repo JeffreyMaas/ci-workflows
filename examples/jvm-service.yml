@@ -19,7 +19,7 @@ jobs:
   test:
     uses: JeffreyMaas/ci-workflows/.github/workflows/jvm-ci.yml@v1
     with:
-      java-version: "21"
+      java-version: "25"
 
   deps:
     uses: JeffreyMaas/ci-workflows/.github/workflows/deps-scan.yml@v1
@@ -33,3 +33,4 @@ jobs:
     with:
       image-name: chat-manager-backend
       platforms: linux/arm64
+      dockerfile-template: jvm

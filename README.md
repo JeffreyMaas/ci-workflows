@@ -61,6 +61,7 @@ with:
 |---|---|---|
 | [`go`](templates/go/Dockerfile) | `MAIN` (default `.`), `APK_PACKAGES` | `runtime-distroless`, `runtime-scratch`, `runtime-alpine` |
 | [`nextjs`](templates/nextjs/Dockerfile) | `APP_DIR` (default `.`), `APK_PACKAGES` | one (Node 26, `node server.js`, port 3000) |
+| [`jvm`](templates/jvm/Dockerfile) | `JAR` (default: the one runnable jar), `APK_PACKAGES` | `runtime-distroless` (default), `runtime-alpine` |
 | [`node-static`](templates/node-static/Dockerfile) | `APP_DIR` (default `.`), `OUTPUT_DIR` (default `dist`) | one (nginx, port 80) |
 
 `nextjs` needs, in the repository:
@@ -73,6 +74,14 @@ with:
   the target engine in `binaryTargets` (e.g. `linux-musl-arm64-openssl-3.0.x`): the build runs
   on the runner's CPU. sharp (`next/image`) is handled by the template.
 - A `.dockerignore` with `node_modules` and `.next`.
+
+`jvm` builds Kotlin or Java on JDK 25 (LTS) and runs the jar on a Java 25 JRE:
+- Maven (`pom.xml`) or Gradle (`gradlew`; the wrapper is required) is detected, as in `jvm-ci`.
+- Tests run in `jvm-ci` (`java-version: "25"`); the image build skips them.
+- One runnable jar in `target/` or `build/libs/` (a Spring Boot or shaded jar); otherwise set `JAR`.
+- Dependencies are cached in their own layer, keyed on the build files only.
+- `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75` by default; override it in the Kubernetes env.
+- A `.dockerignore` with `target` (Maven) or `build` and `.gradle` (Gradle).
 
 `node-static` is for apps built with Node whose output is plain files (Vite, React, Vue, Astro
 static, ...). Templates are named after the toolchain; a static site built with something else

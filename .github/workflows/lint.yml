@@ -60,6 +60,15 @@ jobs:
             context: tests/nextjs-monorepo
             build-args: APP_DIR=apps/web
             check: http
+          - template: jvm
+            context: tests/jvm-maven-app
+            target: runtime-distroless
+          - template: jvm
+            context: tests/jvm-maven-app
+            target: runtime-alpine
+          - template: jvm
+            context: tests/jvm-gradle-app
+            target: runtime-distroless
           # npm, app at the root, its own nginx.conf (checked via /health).
           - template: node-static
             context: tests/node-static-app

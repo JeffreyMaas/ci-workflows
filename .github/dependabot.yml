@@ -35,3 +35,17 @@ updates:
     groups:
       test-apps:
         patterns: ["*"]
+
+  # The JVM test apps (Gradle wrapper version, Maven plugins).
+  - package-ecosystem: maven
+    directory: /tests/jvm-maven-app
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: gradle
+    directory: /tests/jvm-gradle-app
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
