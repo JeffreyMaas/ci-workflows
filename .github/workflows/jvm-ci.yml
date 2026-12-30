@@ -1,0 +1,73 @@
+# Reusable workflow: JVM (Kotlin/Java) checks with Maven or Gradle.
+#
+# The build tool is detected: mvnw / pom.xml → Maven, gradlew → Gradle. Wrappers are preferred.
+# Default commands run the tests (`verify` / `build`); override with `command`.
+name: jvm-ci
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory holding pom.xml or the Gradle build, relative to the repository root.
+        type: string
+        default: "."
+      java-version:
+        description: JDK version.
+        type: string
+        default: "21"
+      distribution:
+        description: JDK distribution for actions/setup-java.
+        type: string
+        default: temurin
+      command:
+        description: Build command. Empty runs "mvn -B verify" or "./gradlew build".
+        type: string
+        default: ""
+      ref:
+        description: Commit to test. Defaults to the triggering commit.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.event.workflow_run.head_sha || '' }}
+
+      - name: Detect build tool
+        id: tool
+        run: |
+          if [ -f mvnw ]; then tool=maven; cmd="./mvnw -B verify"
+          elif [ -f pom.xml ]; then tool=maven; cmd="mvn -B verify"
+          elif [ -f gradlew ]; then tool=gradle; cmd="./gradlew build"
+          else echo "::error::No pom.xml or gradlew in ${PWD}"; exit 1
+          fi
+          echo "tool=$tool" >> "$GITHUB_OUTPUT"
+          echo "cmd=$cmd" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: ${{ inputs.distribution }}
+          java-version: ${{ inputs.java-version }}
+          cache: ${{ steps.tool.outputs.tool }}
+          cache-dependency-path: |
+            ${{ inputs.working-directory }}/**/pom.xml
+            ${{ inputs.working-directory }}/**/*.gradle*
+            ${{ inputs.working-directory }}/**/gradle-wrapper.properties
+
+      - name: Build and test
+        env:
+          COMMAND: ${{ inputs.command || steps.tool.outputs.cmd }}
+        run: eval "$COMMAND"

@@ -1,0 +1,50 @@
+# Example caller for a Next.js service (modelled on vinyl-collection-web).
+# Copy to <service repo>/.github/workflows/ci.yml.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/node-ci.yml@v1
+    with:
+      node-version: "26"
+      # The image build happens in the Dockerfile; CI only lints and tests here.
+      scripts: lint typecheck test
+
+  deps:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/deps-scan.yml@v1
+
+  image:
+    needs: [test, deps]
+    uses: JeffreyMaas/ci-workflows/.github/workflows/docker-image.yml@v1
+    permissions:
+      contents: read
+      packages: write
+    with:
+      platforms: linux/arm64
+      # NEXT_PUBLIC_* values are baked into the bundle at build time: the Dockerfile declares
+      # them as ARGs.
+      build-args: |
+        NEXT_PUBLIC_SOCKET_URL_PUSHING_QUEUE=https://chatmanager.jeffreymaas.dev
+        NEXT_PUBLIC_SOCKET_URL_MESSAGES_SYNCHRONIZER=https://messages.jeffreymaas.dev
+        NEXT_PUBLIC_SOCKET_URL_LIVESTREAM_HANDLER=https://livestream.jeffreymaas.dev
+      gitea: true
+      gitea-vpn: true
+    secrets:
+      GITEA_REGISTRY_URL: ${{ secrets.GITEA_REGISTRY_URL }}
+      GITEA_USERNAME: ${{ secrets.GITEA_USERNAME }}
+      GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+      WG_CONFIG: ${{ secrets.WG_CONFIG }}
+      TRAEFIK_LAN_IP: ${{ secrets.TRAEFIK_LAN_IP }}

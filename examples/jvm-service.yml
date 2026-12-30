@@ -1,0 +1,35 @@
+# Example caller for a Kotlin/Java Maven service (modelled on chat-manager-backend).
+# Copy to <service repo>/.github/workflows/ci.yml.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/jvm-ci.yml@v1
+    with:
+      java-version: "21"
+
+  deps:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/deps-scan.yml@v1
+
+  image:
+    needs: [test, deps]
+    uses: JeffreyMaas/ci-workflows/.github/workflows/docker-image.yml@v1
+    permissions:
+      contents: read
+      packages: write
+    with:
+      image-name: chat-manager-backend
+      platforms: linux/arm64

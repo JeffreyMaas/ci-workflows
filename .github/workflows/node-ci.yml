@@ -1,0 +1,125 @@
+# Reusable workflow: Node checks — install from the lockfile, then run package.json scripts.
+#
+# The package manager is detected from the lockfile (pnpm-lock.yaml, yarn.lock, else npm).
+# Each script in `scripts` runs only if package.json defines it (`--if-present`).
+name: node-ci
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory holding package.json, relative to the repository root.
+        type: string
+        default: "."
+      node-version:
+        description: Node version. Ignored when node-version-file is set.
+        type: string
+        default: "22"
+      node-version-file:
+        description: File with the Node version (.nvmrc, .node-version, package.json), relative to the repository root.
+        type: string
+        default: ""
+      scripts:
+        description: Space-separated package.json scripts to run, in order.
+        type: string
+        default: lint typecheck test build
+      setup-command:
+        description: Command run after install and before the scripts, e.g. "npx prisma generate".
+        type: string
+        default: ""
+      env:
+        description: Newline-separated KEY=VALUE pairs exported for the scripts (e.g. NEXT_PUBLIC_* for the build).
+        type: string
+        default: ""
+      ref:
+        description: Commit to test. Defaults to the triggering commit.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.event.workflow_run.head_sha || '' }}
+
+      - name: Detect package manager
+        id: pm
+        run: |
+          if [ -f pnpm-lock.yaml ]; then pm=pnpm; lock=pnpm-lock.yaml
+          elif [ -f yarn.lock ]; then pm=yarn; lock=yarn.lock
+          elif [ -f package-lock.json ]; then pm=npm; lock=package-lock.json
+          else echo "::error::No lockfile in ${PWD}: commit one so installs are reproducible and scannable"; exit 1
+          fi
+          echo "pm=$pm" >> "$GITHUB_OUTPUT"
+          echo "lock=$lock" >> "$GITHUB_OUTPUT"
+
+      # Reads the pnpm version from package.json's packageManager field.
+      - name: Set up pnpm
+        if: steps.pm.outputs.pm == 'pnpm'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ inputs.working-directory }}/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: ${{ steps.pm.outputs.pm }}
+          cache-dependency-path: ${{ inputs.working-directory }}/${{ steps.pm.outputs.lock }}
+
+      - name: Install
+        env:
+          PM: ${{ steps.pm.outputs.pm }}
+        run: |
+          case "$PM" in
+            pnpm) pnpm install --frozen-lockfile ;;
+            yarn) corepack enable && yarn install --immutable ;;
+            npm)  npm ci ;;
+          esac
+
+      - name: Export environment
+        if: inputs.env != ''
+        env:
+          VARS: ${{ inputs.env }}
+        run: |
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            [ -z "$line" ] && continue
+            [[ "$line" == *=* ]] || { echo "::error::env line without '=': $line"; exit 1; }
+            echo "$line" >> "$GITHUB_ENV"
+          done <<<"$VARS"
+
+      - name: Setup command
+        if: inputs.setup-command != ''
+        env:
+          SETUP_COMMAND: ${{ inputs.setup-command }}
+        run: eval "$SETUP_COMMAND"
+
+      - name: Run scripts
+        env:
+          PM: ${{ steps.pm.outputs.pm }}
+          SCRIPTS: ${{ inputs.scripts }}
+        run: |
+          set -euo pipefail
+          for s in $SCRIPTS; do
+            echo "::group::$PM run $s"
+            case "$PM" in
+              pnpm) pnpm run --if-present "$s" ;;
+              # yarn has no --if-present: check package.json first
+              yarn) if node -e "process.exit(require('./package.json').scripts?.['$s'] ? 0 : 1)"; then yarn run "$s"; fi ;;
+              npm)  npm run --if-present "$s" ;;
+            esac
+            echo "::endgroup::"
+          done

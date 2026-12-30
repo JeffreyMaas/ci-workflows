@@ -1,0 +1,78 @@
+# Reusable workflow: Go checks — gofmt, go vet, tests, govulncheck.
+#
+# govulncheck only reports vulnerabilities in code the module actually calls, and fails the
+# build when it finds one (including Go standard library issues: upgrade Go to fix those).
+name: go-ci
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory holding go.mod, relative to the repository root.
+        type: string
+        default: "."
+      go-version:
+        description: Go version. Empty uses the go/toolchain line of go.mod.
+        type: string
+        default: ""
+      test-command:
+        description: Test command, run in working-directory.
+        type: string
+        default: go test -race ./...
+      lint:
+        description: Run the gofmt and go vet checks.
+        type: boolean
+        default: true
+      govulncheck:
+        description: Run govulncheck (blocks on reachable vulnerabilities).
+        type: boolean
+        default: true
+      ref:
+        description: Commit to test. Defaults to the triggering commit.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.event.workflow_run.head_sha || '' }}
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ inputs.go-version }}
+          go-version-file: ${{ inputs.go-version == '' && format('{0}/go.mod', inputs.working-directory) || '' }}
+          cache-dependency-path: ${{ inputs.working-directory }}/go.sum
+
+      - name: gofmt
+        if: inputs.lint
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files are not gofmt-formatted:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: go vet
+        if: inputs.lint
+        run: go vet ./...
+
+      - name: Test
+        env:
+          TEST_COMMAND: ${{ inputs.test-command }}
+        run: eval "$TEST_COMMAND"
+
+      - name: govulncheck
+        if: inputs.govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...

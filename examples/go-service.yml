@@ -1,0 +1,40 @@
+# Example caller for a Go service (modelled on discogs-importer).
+# Copy to <service repo>/.github/workflows/ci.yml.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/go-ci.yml@v1
+    with:
+      test-command: go test -race -short -timeout 5m ./...
+
+  deps:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/deps-scan.yml@v1
+
+  image:
+    needs: [test, deps]
+    uses: JeffreyMaas/ci-workflows/.github/workflows/docker-image.yml@v1
+    permissions:
+      contents: read
+      packages: write
+    with:
+      platforms: linux/amd64,linux/arm64
+      gitea: true
+    # secrets: inherit only works within one owner, so name them.
+    secrets:
+      GITEA_REGISTRY_URL: ${{ secrets.GITEA_REGISTRY_URL }}
+      GITEA_USERNAME: ${{ secrets.GITEA_USERNAME }}
+      GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}

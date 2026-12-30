@@ -1,0 +1,396 @@
+# Reusable workflow: build a container image, scan it, then publish it.
+#
+#   build (pushed by digest, untagged) → Grype scan of every platform → tag → optional Gitea copy
+#
+# Tags only ever point at images that passed the scan, so Kargo (which follows :latest) never
+# sees an image that failed. The Dockerfile is expected to do the whole build (multi-stage),
+# which is what makes this one workflow work for Go, Node and JVM alike.
+#
+# What gets published depends on the event:
+#   push / workflow_dispatch / workflow_run on the default branch → :<sha>, :latest, extra-tags
+#   pull_request with pr-snapshot: true (same-repo PRs only)    → :pr-<number>
+#   anything else (other branches, fork PRs)                    → build + scan only, nothing pushed
+#
+# The caller grants the token scope:  permissions: { contents: read, packages: write }
+name: docker-image
+
+on:
+  workflow_call:
+    inputs:
+      image-name:
+        description: Image name without registry or owner. Defaults to the repository name.
+        type: string
+        default: ""
+      context:
+        description: Build context, relative to the repository root.
+        type: string
+        default: "."
+      dockerfile:
+        description: Dockerfile path, relative to the repository root. Defaults to <context>/Dockerfile.
+        type: string
+        default: ""
+      platforms:
+        description: Comma-separated target platforms, e.g. linux/arm64 or linux/amd64,linux/arm64.
+        type: string
+        default: linux/arm64
+      build-args:
+        description: Newline-separated KEY=VALUE build arguments.
+        type: string
+        default: ""
+      extra-tags:
+        description: Newline-separated extra tags for default-branch builds, e.g. a version.
+        type: string
+        default: ""
+      ref:
+        description: Commit to build and tag. Defaults to the triggering commit (workflow_run head_sha included).
+        type: string
+        default: ""
+      artifact-name:
+        description: Artifact (from an earlier job of the caller) to download into the workspace before building.
+        type: string
+        default: ""
+      artifact-path:
+        description: Where to put that artifact, relative to the repository root.
+        type: string
+        default: "."
+      pr-snapshot:
+        description: On pull requests, publish :pr-<number> (no :latest).
+        type: boolean
+        default: false
+      fail-on:
+        description: Lowest severity that fails the build (negligible, low, medium, high, critical).
+        type: string
+        default: high
+      only-fixed:
+        description: Only fail on vulnerabilities that have a fix available.
+        type: boolean
+        default: true
+      gitea:
+        description: Also copy default-branch images to the Gitea registry.
+        type: boolean
+        default: false
+      gitea-vpn:
+        description: Reach the Gitea registry over the home WireGuard VPN (it sits behind Cloudflare Bot Fight Mode).
+        type: boolean
+        default: false
+    secrets:
+      GITEA_REGISTRY_URL:
+        description: Gitea registry host, e.g. git.example.com.
+        required: false
+      GITEA_USERNAME:
+        required: false
+      GITEA_TOKEN:
+        required: false
+      WG_CONFIG:
+        description: WireGuard client config (only with gitea-vpn).
+        required: false
+      TRAEFIK_LAN_IP:
+        description: LAN IP of Traefik, the only address routed through the VPN (only with gitea-vpn).
+        required: false
+    outputs:
+      image:
+        description: Image reference without tag, e.g. ghcr.io/owner/name.
+        value: ${{ jobs.image.outputs.image }}
+      digest:
+        description: Digest of the published image (empty when nothing was pushed).
+        value: ${{ jobs.image.outputs.digest }}
+      mode:
+        description: release, snapshot or verify.
+        value: ${{ jobs.image.outputs.mode }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.plan.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - name: Plan
+        id: plan
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          CONTEXT: ${{ inputs.context }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          PLATFORMS: ${{ inputs.platforms }}
+          EXTRA_TAGS: ${{ inputs.extra-tags }}
+          PR_SNAPSHOT: ${{ inputs.pr-snapshot }}
+          INPUT_REF: ${{ inputs.ref }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          name="${IMAGE_NAME:-${GITHUB_REPOSITORY#*/}}"
+          name="${name,,}"
+          image="ghcr.io/${owner}/${name}"
+          sha="${INPUT_REF:-${RUN_SHA:-$GITHUB_SHA}}"
+          branch="${RUN_BRANCH:-$GITHUB_REF_NAME}"
+          platforms="$(tr -d ' ' <<<"$PLATFORMS")"
+
+          tags=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = pull_request_target ]; then
+            if [ "$PR_SNAPSHOT" = true ] && [ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+              mode=snapshot; tags=("pr-${PR_NUMBER}")
+            else
+              mode=verify
+            fi
+          elif [ "$branch" = "$DEFAULT_BRANCH" ]; then
+            mode=release; tags=("$sha" latest)
+            while IFS= read -r t; do
+              t="$(tr -d ' \t\r' <<<"$t")"; [ -n "$t" ] && tags+=("$t")
+            done <<<"$EXTRA_TAGS"
+          else
+            mode=verify
+          fi
+
+          {
+            echo "mode=$mode"
+            echo "name=$name"
+            echo "image=$image"
+            echo "sha=$sha"
+            echo "platforms=$platforms"
+            echo "first-platform=${platforms%%,*}"
+            echo "dockerfile=${DOCKERFILE:-${CONTEXT%/}/Dockerfile}"
+            echo "tags=${tags[*]:-}"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice::${mode}: ${image} (${platforms}) tags: ${tags[*]:-none}"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.event.workflow_run.head_sha || '' }}
+
+      - name: Download build artifact
+        if: inputs.artifact-name != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+
+      - name: Set up QEMU
+        if: steps.plan.outputs.platforms != 'linux/amd64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Also for verify builds: base images may be private packages of the same owner.
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.plan.outputs.image }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.plan.outputs.sha }}
+
+      # Pushed by digest only: no tag exists until the scan below has passed.
+      - name: Build and push (untagged)
+        id: build
+        if: steps.plan.outputs.mode != 'verify'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ steps.plan.outputs.dockerfile }}
+          platforms: ${{ steps.plan.outputs.platforms }}
+          build-args: ${{ inputs.build-args }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ steps.plan.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ steps.plan.outputs.name }}
+          cache-to: type=gha,mode=max,scope=${{ steps.plan.outputs.name }}
+
+      # Docker cannot load a multi-platform image, so a verify build checks the first platform.
+      - name: Build (verify only, first platform)
+        if: steps.plan.outputs.mode == 'verify'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ steps.plan.outputs.dockerfile }}
+          platforms: ${{ steps.plan.outputs.first-platform }}
+          build-args: ${{ inputs.build-args }}
+          labels: ${{ steps.meta.outputs.labels }}
+          load: true
+          tags: ci-verify/${{ steps.plan.outputs.name }}:${{ steps.plan.outputs.sha }}
+          cache-from: type=gha,scope=${{ steps.plan.outputs.name }}
+
+      - name: Install Grype
+        id: grype
+        uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          # Pinned: without it the action downloads whatever Grype release is newest at run time.
+          grype-version: v0.124.0
+          cache-db: true
+
+      # A .grype.yaml in the repository root (ignore rules) is picked up automatically.
+      - name: Scan image
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+          MODE: ${{ steps.plan.outputs.mode }}
+          IMAGE: ${{ steps.plan.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          LOCAL_TAG: ci-verify/${{ steps.plan.outputs.name }}:${{ steps.plan.outputs.sha }}
+          PLATFORMS: ${{ steps.plan.outputs.platforms }}
+          FIRST_PLATFORM: ${{ steps.plan.outputs.first-platform }}
+          FAIL_ON: ${{ inputs.fail-on }}
+          ONLY_FIXED: ${{ inputs.only-fixed }}
+        run: |
+          set -uo pipefail
+          args=(--fail-on "$FAIL_ON" -o table)
+          [ "$ONLY_FIXED" = true ] && args+=(--only-fixed)
+
+          if [ "$MODE" = verify ]; then
+            targets=("docker:${LOCAL_TAG}|${FIRST_PLATFORM}")
+          else
+            targets=()
+            IFS=, read -ra plats <<<"$PLATFORMS"
+            for p in "${plats[@]}"; do targets+=("registry:${IMAGE}@${DIGEST}|${p}"); done
+          fi
+
+          echo "### Image scan (fail on ${FAIL_ON}+, only fixed: ${ONLY_FIXED})" >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for t in "${targets[@]}"; do
+            src="${t%|*}"; plat="${t##*|}"
+            echo "::group::grype ${plat}"
+            "$GRYPE" "$src" --platform "$plat" "${args[@]}" 2>&1 | tee scan.txt
+            rc=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            if [ "$rc" -eq 0 ]; then icon="✅"; else icon="❌"; failed=1; fi
+            {
+              echo "<details><summary>${icon} ${plat}</summary>"
+              echo; echo '```'; cat scan.txt; echo '```'; echo "</details>"
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::Vulnerabilities at or above '${FAIL_ON}' found; the image was not tagged. Fix them, or ignore a false positive in .grype.yaml."
+            exit 1
+          fi
+
+      - name: Tag image
+        if: steps.plan.outputs.mode != 'verify'
+        env:
+          IMAGE: ${{ steps.plan.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.plan.outputs.tags }}
+        run: |
+          set -euo pipefail
+          args=()
+          for t in $TAGS; do args+=(-t "${IMAGE}:${t}"); done
+          docker buildx imagetools create "${args[@]}" "${IMAGE}@${DIGEST}"
+
+      # ---- Optional Gitea copy (default-branch builds only) ---------------------------------
+      - name: Check Gitea settings
+        id: gitea
+        if: inputs.gitea && steps.plan.outputs.mode == 'release'
+        env:
+          URL: ${{ secrets.GITEA_REGISTRY_URL }}
+          USER: ${{ secrets.GITEA_USERNAME }}
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          WG_CONFIG: ${{ secrets.WG_CONFIG }}
+          TRAEFIK_LAN_IP: ${{ secrets.TRAEFIK_LAN_IP }}
+          VPN: ${{ inputs.gitea-vpn }}
+        run: |
+          set -euo pipefail
+          [ -n "$URL" ] && [ -n "$USER" ] && [ -n "$TOKEN" ] || {
+            echo "::error::gitea: true needs the GITEA_REGISTRY_URL, GITEA_USERNAME and GITEA_TOKEN secrets"; exit 1; }
+          if [ "$VPN" = true ]; then
+            [ -n "$WG_CONFIG" ] && [ -n "$TRAEFIK_LAN_IP" ] || {
+              echo "::error::gitea-vpn: true needs the WG_CONFIG and TRAEFIK_LAN_IP secrets"; exit 1; }
+          fi
+          host="${URL#https://}"; host="${host#http://}"; host="${host%%/*}"
+          echo "host=$host" >> "$GITHUB_OUTPUT"
+
+      # The Gitea registry is behind Cloudflare Bot Fight Mode, which blocks GitHub runners.
+      # Split tunnel: only Traefik's LAN IP goes through WireGuard; the hostname stays the same
+      # so TLS and Gitea's token realm keep working.
+      - name: Connect to home VPN
+        if: steps.gitea.outcome == 'success' && inputs.gitea-vpn
+        env:
+          WG_CONFIG: ${{ secrets.WG_CONFIG }}
+          TRAEFIK_LAN_IP: ${{ secrets.TRAEFIK_LAN_IP }}
+          HOST: ${{ steps.gitea.outputs.host }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq wireguard-tools
+          printf '%s\n' "$WG_CONFIG" \
+            | sed -E '/^\s*DNS\s*=/d' \
+            | sed -E "s|^\s*AllowedIPs\s*=.*|AllowedIPs = ${TRAEFIK_LAN_IP}/32|" \
+            | sudo tee /etc/wireguard/wg0.conf > /dev/null
+          sudo chmod 600 /etc/wireguard/wg0.conf
+          sudo wg-quick up wg0
+          # WireGuard only handshakes once traffic is sent: nudge it and wait.
+          hs=0
+          for _ in $(seq 1 20); do
+            ping -c1 -W1 "$TRAEFIK_LAN_IP" > /dev/null 2>&1 || true
+            hs=$(sudo wg show wg0 latest-handshakes | awk '{print $2}')
+            [ -n "$hs" ] && [ "$hs" != "0" ] && break
+          done
+          if [ -z "$hs" ] || [ "$hs" = "0" ]; then
+            echo "::error::No WireGuard handshake. Check WG_CONFIG key, endpoint, port forward and UniFi geo/IPS blocking."
+            echo "Runner public key: $(sudo wg show wg0 public-key)"
+            exit 1
+          fi
+          echo "$TRAEFIK_LAN_IP $HOST" | sudo tee -a /etc/hosts > /dev/null
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "https://$HOST/v2/" || true)
+          echo "Registry /v2/ responded with HTTP $code"
+          [ "$code" = "401" ] || [ "$code" = "200" ] || {
+            echo "::error::Registry not reachable through the VPN (check the UniFi allow policy / Traefik)"; exit 1; }
+
+      - name: Log in to Gitea
+        if: steps.gitea.outcome == 'success'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ steps.gitea.outputs.host }}
+          username: ${{ secrets.GITEA_USERNAME }}
+          password: ${{ secrets.GITEA_TOKEN }}
+
+      # Registry-to-registry copy of the scanned image: no rebuild.
+      - name: Copy image to Gitea
+        if: steps.gitea.outcome == 'success'
+        env:
+          IMAGE: ${{ steps.plan.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.plan.outputs.tags }}
+          HOST: ${{ steps.gitea.outputs.host }}
+          NAME: ${{ steps.plan.outputs.name }}
+        run: |
+          set -euo pipefail
+          target="${HOST}/${GITHUB_REPOSITORY_OWNER,,}/${NAME}"
+          args=()
+          for t in $TAGS; do args+=(-t "${target}:${t}"); done
+          docker buildx imagetools create "${args[@]}" "${IMAGE}@${DIGEST}"
+          echo "GITEA_IMAGE=${target}" >> "$GITHUB_ENV"
+
+      - name: Summary
+        if: always()
+        env:
+          MODE: ${{ steps.plan.outputs.mode }}
+          IMAGE: ${{ steps.plan.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.plan.outputs.tags }}
+          PLATFORMS: ${{ steps.plan.outputs.platforms }}
+        run: |
+          {
+            echo "### Image (${MODE})"
+            echo "- Image: \`${IMAGE}\`"
+            echo "- Platforms: \`${PLATFORMS}\`"
+            if [ -n "$DIGEST" ]; then echo "- Digest: \`${DIGEST}\`"; fi
+            for t in $TAGS; do echo "- Tag: \`${IMAGE}:${t}\`"; done
+            if [ -n "${GITEA_IMAGE:-}" ]; then echo "- Gitea: \`${GITEA_IMAGE}\`"; fi
+            if [ "$MODE" = verify ]; then echo "- Verify only: built and scanned, nothing pushed."; fi
+          } >> "$GITHUB_STEP_SUMMARY"

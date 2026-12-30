@@ -1,0 +1,31 @@
+# Example: publish :pr-<number> for every same-repo pull request (modelled on
+# dragonwilds-dashboard's pr-snapshot.yml), next to the normal default-branch release.
+# Fork PRs are built and scanned but never pushed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deps:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/deps-scan.yml@v1
+
+  image:
+    needs: deps
+    uses: JeffreyMaas/ci-workflows/.github/workflows/docker-image.yml@v1
+    permissions:
+      contents: read
+      packages: write
+    with:
+      platforms: linux/amd64
+      pr-snapshot: true

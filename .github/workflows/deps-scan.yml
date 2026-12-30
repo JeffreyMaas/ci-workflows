@@ -1,0 +1,73 @@
+# Reusable workflow: scan the repository's dependency manifests and lockfiles with Grype.
+#
+# Language independent: go.mod/go.sum, package-lock.json, pnpm-lock.yaml, yarn.lock, pom.xml,
+# gradle.lockfile, requirements/poetry/uv lockfiles, Cargo.lock, ... Fails the build on
+# vulnerabilities at or above `fail-on`. Same tool, threshold and ignore file (.grype.yaml)
+# as the image scan in docker-image.yml.
+#
+# Note: Maven pom.xml lists declared dependencies; the transitive ones are caught by the image
+# scan, which reads the built jar.
+name: deps-scan
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: Directory to scan, relative to the repository root.
+        type: string
+        default: "."
+      fail-on:
+        description: Lowest severity that fails the build (negligible, low, medium, high, critical).
+        type: string
+        default: high
+      only-fixed:
+        description: Only fail on vulnerabilities that have a fix available.
+        type: boolean
+        default: true
+      ref:
+        description: Commit to scan. Defaults to the triggering commit.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.event.workflow_run.head_sha || '' }}
+
+      - name: Install Grype
+        id: grype
+        uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          grype-version: v0.124.0
+          cache-db: true
+
+      - name: Scan dependencies
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+          SCAN_PATH: ${{ inputs.path }}
+          FAIL_ON: ${{ inputs.fail-on }}
+          ONLY_FIXED: ${{ inputs.only-fixed }}
+        run: |
+          set -uo pipefail
+          args=(--fail-on "$FAIL_ON" -o table)
+          [ "$ONLY_FIXED" = true ] && args+=(--only-fixed)
+          "$GRYPE" "dir:${SCAN_PATH}" "${args[@]}" 2>&1 | tee scan.txt
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -eq 0 ]; then icon="✅"; else icon="❌"; fi
+          {
+            echo "### ${icon} Dependency scan of \`${SCAN_PATH}\` (fail on ${FAIL_ON}+, only fixed: ${ONLY_FIXED})"
+            echo; echo '```'; cat scan.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Vulnerable dependencies at or above '${FAIL_ON}'. Upgrade them, or ignore a false positive in .grype.yaml."
+          fi
+          exit "$rc"

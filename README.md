@@ -1,0 +1,113 @@
+# ci-workflows
+
+Shared GitHub Actions workflows for the homelab services: tests, dependency scanning, and
+building, scanning and publishing container images to GHCR (optionally copied to Gitea).
+Deployment is Kargo's job: nothing here commits image tags back into manifests.
+
+This repository is public so repositories of any owner (user `Jmaasy`, org `JeffreyMaas`, ...)
+can call it. It must never contain secrets, internal hostnames or IP addresses: those come
+from the caller's secrets.
+
+## Workflows
+
+| Workflow | What it does |
+|---|---|
+| `go-ci.yml` | gofmt, go vet, tests (`-race`), govulncheck |
+| `node-ci.yml` | install from the lockfile (npm/pnpm/yarn detected), run `lint typecheck test build` if present |
+| `jvm-ci.yml` | Maven (`verify`) or Gradle (`build`), wrapper preferred |
+| `deps-scan.yml` | Grype over the repository's manifests and lockfiles, any language |
+| `docker-image.yml` | build → Grype scan of every platform → tag → optional Gitea copy |
+
+A service calls a language workflow, `deps-scan.yml` and `docker-image.yml`; see
+[`examples/`](examples). Example Dockerfiles are in [`examples/dockerfiles/`](examples/dockerfiles).
+
+```yaml
+jobs:
+  test:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/go-ci.yml@v1
+  deps:
+    uses: JeffreyMaas/ci-workflows/.github/workflows/deps-scan.yml@v1
+  image:
+    needs: [test, deps]
+    uses: JeffreyMaas/ci-workflows/.github/workflows/docker-image.yml@v1
+    permissions: { contents: read, packages: write }
+    with:
+      platforms: linux/amd64,linux/arm64
+```
+
+## The Dockerfile does the build
+
+`docker-image.yml` only runs `docker build`, so every Dockerfile builds the application itself
+(multi-stage). Build stages use `FROM --platform=$BUILDPLATFORM` so Go cross-compiles and JS/JVM
+builds run natively, without QEMU; only the runtime stage is per platform. The language
+workflows run tests; they do not produce what goes into the image.
+
+## Images and tags
+
+Image: `ghcr.io/<owner, lowercase>/<image-name>`; `image-name` defaults to the repository name.
+On Gitea: `<GITEA_REGISTRY_URL>/<owner, lowercase>/<image-name>`.
+
+| Event | Published |
+|---|---|
+| push / workflow_dispatch / workflow_run on the default branch | `:<full commit sha>`, `:latest`, `extra-tags` |
+| pull_request with `pr-snapshot: true` (same-repo PRs) | `:pr-<number>` |
+| anything else (other branches, fork PRs) | nothing: built and scanned only |
+
+The image is first pushed **by digest, without a tag**, then scanned. Tags are created only if
+the scan passes, so a tag never points at an image that failed. A failed scan leaves an
+untagged version in GHCR that nothing references.
+
+- **Kargo** follows `:latest` (by digest) or a `regex:^[0-9a-f]{40}$` on the SHA tags.
+- **CronJobs** are not managed by Kargo: they use `:latest` with `imagePullPolicy: Always`, so
+  each run pulls the newest scanned image.
+
+## Scanning policy
+
+Grype scans both the source (`deps-scan.yml`) and every image platform (`docker-image.yml`),
+with the same settings:
+
+- `fail-on: high`: high and critical findings block the build.
+- `only-fixed: true`: only findings that have a fix block (an unfixable CVE in a base image does
+  not stop every deploy). Set `only-fixed: false` to block on those too.
+- False positives or accepted risks go in a `.grype.yaml` in the service repository root, with
+  a comment saying why:
+
+  ```yaml
+  ignore:
+    # Only reachable through the CLI flag we never set. Revisit 2027-03.
+    - vulnerability: CVE-2026-12345
+  ```
+
+`go-ci.yml` also runs govulncheck, which only reports vulnerabilities in code that is actually
+called, and blocks on them.
+
+## Supply chain
+
+- Every third-party action is pinned to a full commit SHA (`lint.yml` enforces it). A moved or
+  hijacked tag cannot change what runs. In the trivy-action compromise (March 2026), tags
+  were force-pushed to malicious commits for about 12 hours; SHA-pinned users were not affected.
+- Tools downloaded at run time are pinned too (Grype `v0.124.0`, govulncheck `v1.1.4`,
+  actionlint `v1.7.12`; Go modules are checked against the Go checksum database).
+- Dependabot proposes updates only once a release is 7 days old (`cooldown`).
+
+## Versioning
+
+Callers use `@v1`, a tag that moves to the newest `v1.x.y`. Merging to `main` changes nothing
+for the services until the tag is moved:
+
+```sh
+git tag v1.2.0 && git tag -f v1 v1.2.0
+git push origin v1.2.0 && git push -f origin v1
+```
+
+Breaking changes (renamed or removed inputs, different defaults) get `v2`.
+
+## Migrating a service
+
+1. Make the Dockerfile build the application (see `examples/dockerfiles/`), with build-time
+   settings (`NEXT_PUBLIC_*`, `VITE_*`) as `ARG`s.
+2. Replace the old workflow with a caller from `examples/`.
+3. Remove the "update image in manifest" and "commit and push" steps and `contents: write`.
+4. Point the Kargo warehouse at the image (`./enable-kargo.sh <service>` in homelab-automation).
+5. If you copy to Gitea: its path is now `<host>/<owner>/<image-name>` for every service (some
+   repositories used `GITEA_USERNAME` as the owner before).

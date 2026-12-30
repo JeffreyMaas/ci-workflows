@@ -1,0 +1,15 @@
+# Keeps the SHA-pinned actions in this repo up to date.
+# cooldown: a new release is only proposed once it is 7 days old. Compromised releases and
+# hijacked tags are usually caught and pulled within hours to days (trivy-action, March 2026:
+# ~12 hours), so waiting a week keeps them out.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

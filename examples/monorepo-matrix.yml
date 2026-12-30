@@ -1,0 +1,47 @@
+# Example: several images from one repository (modelled on open-seis), built only after the
+# repository's own CI workflow passed on main.
+name: Images
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: images-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deps:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    uses: JeffreyMaas/ci-workflows/.github/workflows/deps-scan.yml@v1
+
+  image:
+    needs: deps
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: openseis-core
+            dockerfile: services/core/Dockerfile
+            platforms: linux/amd64
+          - name: openseis-web
+            dockerfile: apps/web/Dockerfile
+            platforms: linux/amd64,linux/arm64
+    uses: JeffreyMaas/ci-workflows/.github/workflows/docker-image.yml@v1
+    permissions:
+      contents: read
+      packages: write
+    with:
+      image-name: ${{ matrix.name }}
+      dockerfile: ${{ matrix.dockerfile }}
+      platforms: ${{ matrix.platforms }}
+      # Files git does not hold (e.g. generated data) can be built in an earlier job,
+      # uploaded as an artifact, and passed in here:
+      # artifact-name: data
+      # artifact-path: data
