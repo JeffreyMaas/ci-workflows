@@ -118,7 +118,7 @@ called, and blocks on them.
 - Every third-party action is pinned to a full commit SHA (`lint.yml` enforces it). A moved or
   hijacked tag cannot change what runs. In the trivy-action compromise (March 2026), tags
   were force-pushed to malicious commits for about 12 hours; SHA-pinned users were not affected.
-- Tools downloaded at run time are pinned too (Grype `v0.124.0`, govulncheck `v1.1.4`,
+- Tools downloaded at run time are pinned too (Grype `v0.124.0`, govulncheck `v1.11.0`,
   actionlint `v1.7.12`; Go modules are checked against the Go checksum database).
 - Template base images are pinned by tag and digest (`lint.yml` enforces it).
 - Dependabot proposes updates to actions and template base images only once a release is

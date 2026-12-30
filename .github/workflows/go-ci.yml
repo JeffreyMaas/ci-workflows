@@ -75,4 +75,6 @@ jobs:
 
       - name: govulncheck
         if: inputs.govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+        # Not seen by Dependabot: bump by hand (proxy.golang.org/golang.org/x/vuln/@latest).
+        # Older versions panic on code for newer Go releases.
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
