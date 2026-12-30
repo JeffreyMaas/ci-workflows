@@ -24,3 +24,14 @@ updates:
     groups:
       base-images:
         patterns: ["*"]
+
+  # Lockfiles of the template test apps.
+  - package-ecosystem: npm
+    directories: ["/tests/nextjs-app", "/tests/nextjs-monorepo"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      test-apps:
+        patterns: ["*"]

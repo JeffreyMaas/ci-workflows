@@ -60,6 +60,18 @@ with:
 | Template | Build args | Targets |
 |---|---|---|
 | [`go`](templates/go/Dockerfile) | `MAIN` (default `.`), `APK_PACKAGES` | `runtime-distroless`, `runtime-scratch`, `runtime-alpine` |
+| [`nextjs`](templates/nextjs/Dockerfile) | `APP_DIR` (default `.`), `APK_PACKAGES` | one (Node 26, `node server.js`, port 3000) |
+
+`nextjs` needs, in the repository:
+- `output: "standalone"` in `next.config`, and no custom server.
+- npm (`package-lock.json`) or pnpm (`pnpm-lock.yaml`, version in `packageManager`) at the
+  context root. npm workspaces are not supported: monorepos use pnpm, with `APP_DIR=apps/web`.
+- `NEXT_PUBLIC_*` values in a committed `<APP_DIR>/.env.production`, not build args: they are
+  public anyway (they ship to the browser). Server settings stay runtime environment variables.
+- Prisma: `prisma generate` in the `build` or `postinstall` script, `APK_PACKAGES=openssl`, and
+  the target engine in `binaryTargets` (e.g. `linux-musl-arm64-openssl-3.0.x`): the build runs
+  on the runner's CPU. sharp (`next/image`) is handled by the template.
+- A `.dockerignore` with `node_modules` and `.next`.
 
 - Anything a template does not cover (cgo, extra files, a different runtime) keeps its own
   Dockerfile: leave `dockerfile-template` empty. `examples/dockerfiles/` has starting points.
