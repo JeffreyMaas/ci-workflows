@@ -76,6 +76,12 @@ FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f4675
 # on every docker-image.yml run, so the build cache never keeps an old upgrade.
 ARG OS_PACKAGES_REFRESH=""
 RUN apk upgrade --no-cache
+# The standalone server needs only `node`. The package managers that ship with the image
+# (npm, npx, corepack, yarn) bundle their own dependencies (tar, glob, minimatch, ...), whose
+# vulnerabilities would block the scan without ever being used at runtime.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ARG APK_PACKAGES=""
 RUN if [ -n "$APK_PACKAGES" ]; then apk add --no-cache $APK_PACKAGES; fi
 ARG APP_DIR=.
