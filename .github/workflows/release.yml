@@ -1,0 +1,85 @@
+# Releases the current main: tags the next vX.Y.Z, moves the vX tag that callers use (@v1) to it,
+# and creates a GitHub release with generated notes. Refuses when lint has not passed on that
+# commit, or when the commit is already released.
+#
+# Run it from the Actions tab (Run workflow) or: gh workflow run release.yml -f bump=minor
+#   patch  a fix, nothing new for callers           v1.2.3 → v1.2.4
+#   minor  something new (a template, an input)      v1.2.3 → v1.3.0
+#   major  callers must change something            v1.2.3 → v2.0.0 (v1 stays where it is)
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check that lint passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/lint.yml/runs?head_sha=${GITHUB_SHA}&event=push" \
+            -q '.workflow_runs[0].conclusion // "not finished or not run"')
+          if [ "$conclusion" != success ]; then
+            echo "::error::lint on ${GITHUB_SHA::7} is '${conclusion}'. Release once it has passed."
+            exit 1
+          fi
+
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          released=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)
+          if [ -n "$released" ]; then
+            echo "::error::${GITHUB_SHA::7} is already released as ${released}"; exit 1
+          fi
+
+          # The newest vX.Y.Z whose vX tag exists: stray tags outside a release line are ignored.
+          latest=""
+          for t in $(git tag --list --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true); do
+            if git rev-parse -q --verify "refs/tags/${t%%.*}" > /dev/null; then latest="$t"; break; fi
+          done
+          latest="${latest:-v0.0.0}"
+
+          IFS=. read -r major minor patch <<<"${latest#v}"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          next="v${major}.${minor}.${patch}"
+
+          git tag "$next"
+          git tag -f "v${major}"
+          git push origin "refs/tags/${next}"
+          git push -f origin "refs/tags/v${major}"
+          gh release create "$next" --verify-tag --generate-notes --notes-start-tag "$latest"
+
+          {
+            echo "### Released ${next}"
+            echo "- Previous: \`${latest}\`"
+            echo "- \`v${major}\` now points at ${GITHUB_SHA::7}: callers using @v${major} get it on their next run."
+          } >> "$GITHUB_STEP_SUMMARY"

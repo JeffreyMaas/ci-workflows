@@ -162,14 +162,22 @@ called, and blocks on them.
 ## Versioning
 
 Callers use `@v1`, a tag that moves to the newest `v1.x.y`. Merging to `main` changes nothing
-for the services until the tag is moved:
+for the services until a release moves it. Release with the `release` workflow, once `lint`
+has passed on `main`:
 
 ```sh
-git tag v1.2.0 && git tag -f v1 v1.2.0
-git push origin v1.2.0 && git push -f origin v1
+gh workflow run release.yml -f bump=minor   # or the Run workflow button in the Actions tab
 ```
 
-Breaking changes (renamed or removed inputs, different defaults) get `v2`.
+| `bump` | When | Example |
+|---|---|---|
+| `patch` | a fix, nothing new for callers | v1.2.3 → v1.2.4 |
+| `minor` | something new: a template, an input | v1.2.3 → v1.3.0 |
+| `major` | callers must change something (renamed or removed inputs, different defaults) | v1.2.3 → v2.0.0, `v1` stays |
+
+It tags the next version, moves `v1`, and creates a GitHub release with notes. It refuses if
+lint has not passed on that commit, or if the commit is already released. A released `vX.Y.Z`
+never moves; to roll back, move `v1` back to an earlier one by hand.
 
 ## Migrating a service
 
