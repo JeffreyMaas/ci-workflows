@@ -13,3 +13,14 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # Base images of the shared Dockerfile templates (tag + digest).
+  - package-ecosystem: docker
+    directories: ["/templates/*"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      base-images:
+        patterns: ["*"]

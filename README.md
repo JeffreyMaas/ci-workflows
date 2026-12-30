@@ -42,6 +42,38 @@ jobs:
 builds run natively, without QEMU; only the runtime stage is per platform. The language
 workflows run tests; they do not produce what goes into the image.
 
+### Shared Dockerfile templates
+
+A service that fits a template has no Dockerfile of its own: base images are then updated in
+one place (Dependabot, 7-day cooldown) for every service.
+
+```yaml
+uses: JeffreyMaas/ci-workflows/.github/workflows/docker-image.yml@v1
+with:
+  dockerfile-template: go
+  target: runtime-alpine            # runtime-distroless (default) | runtime-scratch | runtime-alpine
+  build-args: |
+    MAIN=./cmd/importer
+    APK_PACKAGES=ffmpeg chromaprint
+```
+
+| Template | Build args | Targets |
+|---|---|---|
+| [`go`](templates/go/Dockerfile) | `MAIN` (default `.`), `APK_PACKAGES` | `runtime-distroless`, `runtime-scratch`, `runtime-alpine` |
+
+- Anything a template does not cover (cgo, extra files, a different runtime) keeps its own
+  Dockerfile: leave `dockerfile-template` empty. `examples/dockerfiles/` has starting points.
+- The template is fetched from this repository at `templates-ref` (default `v1`). Keep it equal
+  to the `@ref` the workflow is called with: when testing a branch of this repository, set both.
+- The repository's `.dockerignore` still applies.
+- `lint.yml` builds every template for amd64 and arm64 against `tests/` and runs the result.
+- Local build without a Dockerfile:
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/JeffreyMaas/ci-workflows/v1/templates/go/Dockerfile \
+    | docker build -f - --target runtime-scratch -t app .
+  ```
+
 ## Images and tags
 
 Image: `ghcr.io/<owner, lowercase>/<image-name>`; `image-name` defaults to the repository name.
@@ -88,7 +120,9 @@ called, and blocks on them.
   were force-pushed to malicious commits for about 12 hours; SHA-pinned users were not affected.
 - Tools downloaded at run time are pinned too (Grype `v0.124.0`, govulncheck `v1.1.4`,
   actionlint `v1.7.12`; Go modules are checked against the Go checksum database).
-- Dependabot proposes updates only once a release is 7 days old (`cooldown`).
+- Template base images are pinned by tag and digest (`lint.yml` enforces it).
+- Dependabot proposes updates to actions and template base images only once a release is
+  7 days old (`cooldown`).
 
 ## Versioning
 
@@ -104,8 +138,9 @@ Breaking changes (renamed or removed inputs, different defaults) get `v2`.
 
 ## Migrating a service
 
-1. Make the Dockerfile build the application (see `examples/dockerfiles/`), with build-time
-   settings (`NEXT_PUBLIC_*`, `VITE_*`) as `ARG`s.
+1. Use a template if one fits (and delete the repository's Dockerfile); otherwise make the
+   Dockerfile build the application (see `examples/dockerfiles/`), with build-time settings
+   (`NEXT_PUBLIC_*`, `VITE_*`) as `ARG`s.
 2. Replace the old workflow with a caller from `examples/`.
 3. Remove the "update image in manifest" and "commit and push" steps and `contents: write`.
 4. Point the Kargo warehouse at the image (`./enable-kargo.sh <service>` in homelab-automation).

@@ -29,6 +29,18 @@ on:
         description: Dockerfile path, relative to the repository root. Defaults to <context>/Dockerfile.
         type: string
         default: ""
+      dockerfile-template:
+        description: Build with a shared template from templates/<name>/Dockerfile (e.g. go) instead of the repository's Dockerfile.
+        type: string
+        default: ""
+      templates-ref:
+        description: Version of this repository to take the template from. Keep it equal to the @ref the workflow is called with.
+        type: string
+        default: v1
+      target:
+        description: Dockerfile stage to build. Empty builds the last stage. Templates use it to pick the runtime (e.g. runtime-scratch).
+        type: string
+        default: ""
       platforms:
         description: Comma-separated target platforms, e.g. linux/arm64 or linux/amd64,linux/arm64.
         type: string
@@ -118,6 +130,7 @@ jobs:
           IMAGE_NAME: ${{ inputs.image-name }}
           CONTEXT: ${{ inputs.context }}
           DOCKERFILE: ${{ inputs.dockerfile }}
+          TEMPLATE: ${{ inputs.dockerfile-template }}
           PLATFORMS: ${{ inputs.platforms }}
           EXTRA_TAGS: ${{ inputs.extra-tags }}
           PR_SNAPSHOT: ${{ inputs.pr-snapshot }}
@@ -136,6 +149,14 @@ jobs:
           sha="${INPUT_REF:-${RUN_SHA:-$GITHUB_SHA}}"
           branch="${RUN_BRANCH:-$GITHUB_REF_NAME}"
           platforms="$(tr -d ' ' <<<"$PLATFORMS")"
+
+          if [ -n "$TEMPLATE" ]; then
+            [[ "$TEMPLATE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::Invalid dockerfile-template '$TEMPLATE'"; exit 1; }
+            [ -z "$DOCKERFILE" ] || { echo "::error::Set either dockerfile or dockerfile-template, not both"; exit 1; }
+            dockerfile="${RUNNER_TEMP}/ci-templates/${TEMPLATE}/Dockerfile"
+          else
+            dockerfile="${DOCKERFILE:-${CONTEXT%/}/Dockerfile}"
+          fi
 
           tags=()
           if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = pull_request_target ]; then
@@ -160,7 +181,7 @@ jobs:
             echo "sha=$sha"
             echo "platforms=$platforms"
             echo "first-platform=${platforms%%,*}"
-            echo "dockerfile=${DOCKERFILE:-${CONTEXT%/}/Dockerfile}"
+            echo "dockerfile=$dockerfile"
             echo "tags=${tags[*]:-}"
           } >> "$GITHUB_OUTPUT"
           echo "::notice::${mode}: ${image} (${platforms}) tags: ${tags[*]:-none}"
@@ -169,6 +190,29 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.event.workflow_run.head_sha || '' }}
+
+      # Kept outside the workspace, so the template is not part of the build context. The
+      # repository's .dockerignore still applies.
+      - name: Fetch Dockerfile template
+        if: inputs.dockerfile-template != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEMPLATE: ${{ inputs.dockerfile-template }}
+          TEMPLATES_REF: ${{ inputs.templates-ref }}
+          DOCKERFILE: ${{ steps.plan.outputs.dockerfile }}
+          CONTEXT: ${{ inputs.context }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$DOCKERFILE")"
+          if ! gh api -H "Accept: application/vnd.github.raw" \
+               "repos/JeffreyMaas/ci-workflows/contents/templates/${TEMPLATE}/Dockerfile?ref=${TEMPLATES_REF}" \
+               > "$DOCKERFILE"; then
+            echo "::error::No template '${TEMPLATE}' at JeffreyMaas/ci-workflows@${TEMPLATES_REF}"; exit 1
+          fi
+          if [ -f "${CONTEXT%/}/Dockerfile" ]; then
+            echo "::warning::${CONTEXT%/}/Dockerfile exists but is not used (dockerfile-template: ${TEMPLATE}). Delete it to avoid confusion."
+          fi
+          echo "::notice::Using template ${TEMPLATE} from ci-workflows@${TEMPLATES_REF}"
 
       - name: Download build artifact
         if: inputs.artifact-name != ''
@@ -210,6 +254,7 @@ jobs:
           file: ${{ steps.plan.outputs.dockerfile }}
           platforms: ${{ steps.plan.outputs.platforms }}
           build-args: ${{ inputs.build-args }}
+          target: ${{ inputs.target }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ steps.plan.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ steps.plan.outputs.name }}
@@ -224,6 +269,7 @@ jobs:
           file: ${{ steps.plan.outputs.dockerfile }}
           platforms: ${{ steps.plan.outputs.first-platform }}
           build-args: ${{ inputs.build-args }}
+          target: ${{ inputs.target }}
           labels: ${{ steps.meta.outputs.labels }}
           load: true
           tags: ci-verify/${{ steps.plan.outputs.name }}:${{ steps.plan.outputs.sha }}
@@ -384,9 +430,14 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
           TAGS: ${{ steps.plan.outputs.tags }}
           PLATFORMS: ${{ steps.plan.outputs.platforms }}
+          TEMPLATE: ${{ inputs.dockerfile-template }}
+          TEMPLATES_REF: ${{ inputs.templates-ref }}
+          TARGET: ${{ inputs.target }}
         run: |
           {
             echo "### Image (${MODE})"
+            if [ -n "$TEMPLATE" ]; then echo "- Dockerfile: template \`${TEMPLATE}\` from ci-workflows@\`${TEMPLATES_REF}\`"; fi
+            if [ -n "$TARGET" ]; then echo "- Target: \`${TARGET}\`"; fi
             echo "- Image: \`${IMAGE}\`"
             echo "- Platforms: \`${PLATFORMS}\`"
             if [ -n "$DIGEST" ]; then echo "- Digest: \`${DIGEST}\`"; fi
