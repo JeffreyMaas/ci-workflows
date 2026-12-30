@@ -1,0 +1,14 @@
+{
+  "name": "@test/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@test/check": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "8.4.6"
+  }
+}

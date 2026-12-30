@@ -27,7 +27,7 @@ updates:
 
   # Lockfiles of the template test apps.
   - package-ecosystem: npm
-    directories: ["/tests/nextjs-app", "/tests/nextjs-monorepo"]
+    directories: ["/tests/nextjs-app", "/tests/nextjs-monorepo", "/tests/node-static-app", "/tests/node-static-monorepo"]
     schedule:
       interval: weekly
     cooldown:

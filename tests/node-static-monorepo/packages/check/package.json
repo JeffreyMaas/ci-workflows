@@ -1,0 +1,6 @@
+{
+  "name": "@test/check",
+  "private": true,
+  "type": "module",
+  "main": "index.js"
+}

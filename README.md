@@ -61,6 +61,7 @@ with:
 |---|---|---|
 | [`go`](templates/go/Dockerfile) | `MAIN` (default `.`), `APK_PACKAGES` | `runtime-distroless`, `runtime-scratch`, `runtime-alpine` |
 | [`nextjs`](templates/nextjs/Dockerfile) | `APP_DIR` (default `.`), `APK_PACKAGES` | one (Node 26, `node server.js`, port 3000) |
+| [`node-static`](templates/node-static/Dockerfile) | `APP_DIR` (default `.`), `OUTPUT_DIR` (default `dist`) | one (nginx, port 80) |
 
 `nextjs` needs, in the repository:
 - `output: "standalone"` in `next.config`, and no custom server.
@@ -72,6 +73,17 @@ with:
   the target engine in `binaryTargets` (e.g. `linux-musl-arm64-openssl-3.0.x`): the build runs
   on the runner's CPU. sharp (`next/image`) is handled by the template.
 - A `.dockerignore` with `node_modules` and `.next`.
+
+`node-static` is for apps built with Node whose output is plain files (Vite, React, Vue, Astro
+static, ...). Templates are named after the toolchain; a static site built with something else
+(Hugo, Flutter web, ...) would get its own `<toolchain>-static` template with the same nginx
+runtime and rules:
+- npm or pnpm as above; with pnpm only the app and its workspace dependencies are installed
+  and built, so other apps in the monorepo (e.g. a mobile app) are skipped.
+- Build-time values (`VITE_*`) in a committed `<APP_DIR>/.env.production`, as above.
+- `<APP_DIR>/nginx.conf` (a `server` block) replaces the built-in SPA config, which serves
+  `index.html` for unknown paths and caches `/assets/` for good.
+- A `.dockerignore` with `node_modules` and the output directory.
 
 - Anything a template does not cover (cgo, extra files, a different runtime) keeps its own
   Dockerfile: leave `dockerfile-template` empty. `examples/dockerfiles/` has starting points.
