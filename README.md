@@ -59,7 +59,7 @@ with:
 
 | Template | Build args | Targets |
 |---|---|---|
-| [`go`](templates/go/Dockerfile) | `MAIN` (default `.`), `APK_PACKAGES` | `runtime-distroless`, `runtime-scratch`, `runtime-alpine` |
+| [`go`](templates/go/Dockerfile) | `MAIN` (default `.`), `FILES` (paths shipped next to the binary, e.g. `sql` → `/sql/`), `APK_PACKAGES` | `runtime-distroless`, `runtime-scratch`, `runtime-alpine` |
 | [`nextjs`](templates/nextjs/Dockerfile) | `APP_DIR` (default `.`), `APK_PACKAGES` | one (Node 26, `node server.js`, port 3000) |
 | [`jvm`](templates/jvm/Dockerfile) | `JAR` (default: the one runnable jar), `APK_PACKAGES` | `runtime-distroless` (default), `runtime-alpine` |
 | [`node-static`](templates/node-static/Dockerfile) | `APP_DIR` (default `.`), `OUTPUT_DIR` (default `dist`) | one (nginx, port 80) |

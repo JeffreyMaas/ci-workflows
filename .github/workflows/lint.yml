@@ -51,6 +51,19 @@ jobs:
           - template: go
             context: tests/go-app
             target: runtime-alpine
+          # MAIN in a subdirectory, FILES shipped next to the binary (read back at runtime).
+          - template: go
+            context: tests/go-files-app
+            target: runtime-distroless
+            build-args: |
+              MAIN=./cmd/app
+              FILES=sql
+          - template: go
+            context: tests/go-files-app
+            target: runtime-scratch
+            build-args: |
+              MAIN=./cmd/app
+              FILES=sql
           # npm, single app: also proves .env.production is baked in and sharp works.
           - template: nextjs
             context: tests/nextjs-app
